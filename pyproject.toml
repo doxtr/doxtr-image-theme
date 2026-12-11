@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doxtr-image-theme"
+version = "0.1.0"
+authors = [{ name = "Jens Frey", email = "jens.frey@coffeecrew.org" }]
+description = "Safe transparent and WCAG-compliant light/dark image theming sidecar for external Sphinx diagram extensions."
+readme = "README.md"
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Framework :: Sphinx :: Extension",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Documentation :: Sphinx",
+]
+dependencies = [
+    "sphinx>=7.0",
+    "docutils>=0.19",
+    "doxtr-theme-core>=0.9.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/doxtr/doxtr-image-theme"
+Repository = "https://github.com/doxtr/doxtr-image-theme"
+Issues = "https://github.com/doxtr/doxtr-image-theme/issues"
+
+[project.entry-points."doxtr.image_theming"]
+sidecar = "doxtr_image_theme"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["doxtr_image_theme*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"

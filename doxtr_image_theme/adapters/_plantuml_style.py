@@ -12,6 +12,10 @@ _EXPLICIT_THEME_RE = re.compile(r"(?im)^\s*!theme\b")
 _EXPLICIT_BG_RE = re.compile(
     r"(?im)(?:^\s*skinparam\s+backgroundcolor\b|\bBackgroundColor\s*:?\s*(?!transparent\b)\S+)"
 )
+_PLANTUML_LEGEND_BACK_RE = re.compile(r"(?i)<back:#([0-9a-f]{6})>([^<]*)</back>")
+_PLANTUML_GANTT_COLOR_RE = re.compile(
+    r"(?i)(\bis\s+colored\s+in\s+)#([0-9a-f]{6})(?:/#([0-9a-f]{6}))?"
+)
 _PLANTUML_FILL_RE = re.compile(
     r"(?i)#([0-9a-f]{6})(;line:([0-9a-f]{6}))?(;text:([0-9a-f]{6}))?"
 )
@@ -203,6 +207,31 @@ def adapt_plantuml_fills(
         else None
     )
 
+    stashed_blocks: list[str] = []
+
+    def _stash_text(block: str) -> str:
+        idx = len(stashed_blocks)
+        stashed_blocks.append(block)
+        return f"__DOXTR_STASH_{idx}__"
+
+    def _replace_legend_back(match: re.Match[str]) -> str:
+        raw_hex = match.group(1).upper()
+        if normalized_targets is not None and raw_hex not in normalized_targets:
+            return _stash_text(match.group(0))
+        new_fill, new_text = adapt_fill_and_text_for_mode(f"#{raw_hex}", ctx)
+        updated_body = re.sub(rf"(?i)#{raw_hex}", new_fill, match.group(2))
+        return _stash_text(f"<back:{new_fill}><color:{new_text}>{updated_body}</color></back>")
+
+    def _replace_gantt_color(match: re.Match[str]) -> str:
+        prefix = match.group(1)
+        raw_hex = match.group(2).upper()
+        if normalized_targets is not None and raw_hex not in normalized_targets:
+            return _stash_text(match.group(0))
+        new_fill, _ = adapt_fill_and_text_for_mode(f"#{raw_hex}", ctx)
+        raw_border = match.group(3)
+        border_hex = f"#{raw_border.upper()}" if raw_border else ctx.border
+        return _stash_text(f"{prefix}{new_fill}/{border_hex}")
+
     def _replace(match: re.Match[str]) -> str:
         raw_fill = match.group(1).upper()
         if normalized_targets is not None and raw_fill not in normalized_targets:
@@ -214,15 +243,34 @@ def adapt_plantuml_fills(
         line_part = f";line:{line_hex.upper()}" if line_hex else f";line:{ctx.border.lstrip('#').upper()}"
         return f"#{fill_code}{line_part};text:{text_code}"
 
-    # Skip inside <style>...</style> blocks so our own injected tokens aren't rewritten.
-    style_blocks: list[str] = []
-
-    def _stash_style(m: re.Match[str]) -> str:
-        style_blocks.append(m.group(0))
-        return f"__DOXTR_STYLE_BLOCK_{len(style_blocks) - 1}__"
-
-    stashed = re.sub(r"(?is)<style\b.*?</style>", _stash_style, uml_source)
+    # Stash <style> blocks, legend <back:#HEX> swatches, and Gantt `is colored in #HEX`
+    # before rewriting generic `#HEX;line:...;text:...` element tokens.
+    stashed = re.sub(r"(?is)<style\b.*?</style>", lambda m: _stash_text(m.group(0)), uml_source)
+    stashed = _PLANTUML_LEGEND_BACK_RE.sub(_replace_legend_back, stashed)
+    stashed = _PLANTUML_GANTT_COLOR_RE.sub(_replace_gantt_color, stashed)
     adapted = _PLANTUML_FILL_RE.sub(_replace, stashed)
-    for idx, block in enumerate(style_blocks):
-        adapted = adapted.replace(f"__DOXTR_STYLE_BLOCK_{idx}__", block)
+    for idx in range(len(stashed_blocks) - 1, -1, -1):
+        adapted = adapted.replace(f"__DOXTR_STASH_{idx}__", stashed_blocks[idx])
     return adapted
+
+
+def mark_plantuml_node_native(app: Any, pnode: Any) -> None:
+    """Register generated PlantUML output filenames so PDF skips heuristic inversion."""
+    try:
+        from sphinxcontrib.plantuml import generate_name
+    except ImportError:
+        return
+    from doxtr_theme_core import mark_image_native_handled
+
+    names: list[str] = []
+    for ext in ("png", "svg", "pdf", "eps"):
+        try:
+            rel, out = generate_name(app, pnode, ext)
+        except Exception:
+            continue
+        if rel:
+            names.append(str(rel))
+        if out:
+            names.append(str(out))
+    if names:
+        mark_image_native_handled(app, *names)

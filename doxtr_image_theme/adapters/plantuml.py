@@ -9,7 +9,7 @@ from docutils import nodes
 from ..dual import mark_node_themed
 from ..guards import BaseAdapter, probe_attrs, safe_adapter_call
 from ._common import apply_dual_or_single, get_theme_mode, is_transparent_enabled, load_dark_sibling_text
-from ._plantuml_style import inject_plantuml_theme
+from ._plantuml_style import inject_plantuml_theme, mark_plantuml_node_native
 
 
 class PlantUMLAdapter(BaseAdapter):
@@ -85,6 +85,7 @@ class PlantUMLAdapter(BaseAdapter):
                     else:
                         target["uml"] = _dark_ov
                     mark_node_themed(target)
+                    mark_plantuml_node_native(app, target)
                     return True
                 target["uml"] = inject_plantuml_theme(
                     raw_uml,
@@ -93,6 +94,7 @@ class PlantUMLAdapter(BaseAdapter):
                     mode=mode,
                 )
                 mark_node_themed(target)
+                mark_plantuml_node_native(app, target)
                 return True
 
             apply_dual_or_single(app, node, _apply_one)

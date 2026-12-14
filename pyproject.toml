@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doxtr-image-theme"
-version = "0.1.0"
+version = "0.1.1"
 authors = [{ name = "Jens Frey", email = "jens.frey@coffeecrew.org" }]
 description = "Safe transparent and WCAG-compliant light/dark image theming sidecar for external Sphinx diagram extensions."
 readme = "README.md"

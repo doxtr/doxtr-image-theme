@@ -17,7 +17,7 @@ from .adapters import (
 )
 from .guards import safe_adapter_call
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 
 def _add_config_if_missing(

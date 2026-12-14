@@ -105,6 +105,7 @@ Image Theme E2E
 
 .. needflow:: PlantUML Flow
    :engine: plantuml
+   :show_legend:
 
 .. needgantt:: Project Plan
    :start_date: 2026-01-01
@@ -232,6 +233,13 @@ def test_e2e_html_auto_transparent_and_wcag_and_static_heuristic(tmp_path: Path)
     assert all(_is_svg_transparent(txt) for txt in svg_texts)
     assert any(light_ctx.text.lower() in txt.lower() for txt in svg_texts)
     assert any(dark_ctx.text.lower() in txt.lower() for txt in svg_texts)
+    assert not any("&lt;back:" in txt or ";line:" in txt for txt in svg_texts)
+
+    # Dark Graphviz needflow SVG includes adapted non-transparent legend cell fill
+    gv_svgs = [p.read_text(encoding="utf-8", errors="ignore") for p in img_dir.glob("needflow-*.svg")]
+    assert len(gv_svgs) == 2
+    assert any(dark_ctx.text.lower() in txt.lower() for txt in gv_svgs)
+    assert not any('bgcolor="transparent">Requirement' in txt for txt in gv_svgs)
 
     # Check PNGs generated inside _images (e.g. sphinx_diagrams cluster_arch & TikZ) have alpha transparency
     png_files = [p for p in img_dir.glob("*.png") if "static_diagram" not in p.name]
@@ -326,9 +334,10 @@ plantuml_latex_output_format = "pdf"
     tex = next((latex_out.glob("*.tex"))).read_text(encoding="utf-8")
     # Single mode emits only one uml / pie, never dual copies
     assert tex.count("\\sphinxincludegraphics") == 3
-    # Native pie image tracked for PDF heuristic skip
+    # Native pie and PlantUML images tracked for PDF heuristic skip
     native_tracked = getattr(pdf_app.env, "_doxtr_native_image_files", set())
     assert any("need_pie" in f for f in native_tracked)
+    assert any("plantuml-" in f for f in native_tracked)
 
 
 def test_e2e_opt_out_and_exclude(tmp_path: Path):

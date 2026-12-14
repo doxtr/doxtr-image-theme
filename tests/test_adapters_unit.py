@@ -74,6 +74,27 @@ def test_plantuml_diagram_kinds_and_respect_vs_force():
     m_text = adapted.split(";text:")[1][:6]
     assert get_contrast_ratio(f"#{m_text}", f"#{m_fill}") >= 4.5
 
+    # PlantUML legend <back:#HEX> swatches must use valid <back:><color:> tags (no ;line:/;text:)
+    legend_adapted = adapt_plantuml_fills(
+        "|<back:#BFD8D2> #BFD8D2 </back>| Requirement |",
+        dark,
+        target_fills={"BFD8D2"},
+    )
+    assert ";line:" not in legend_adapted
+    assert ";text:" not in legend_adapted
+    assert "<back:#" in legend_adapted and "<color:#" in legend_adapted and "</color></back>" in legend_adapted
+
+    # PlantUML Gantt `is colored in #HEX` must emit valid #FILL/#BORDER (no ;line:/;text:)
+    gantt_adapted = adapt_plantuml_fills(
+        "[REQ-1] is colored in #BFD8D2",
+        dark,
+        target_fills={"BFD8D2"},
+    )
+    assert ";line:" not in gantt_adapted
+    assert ";text:" not in gantt_adapted
+    assert "[REQ-1] is colored in #" in gantt_adapted
+    assert f"/{dark.border}" in gantt_adapted
+
 
 def test_graphviz_dot_injection_and_respect():
     light, dark = _make_ctxs()
@@ -166,7 +187,13 @@ def test_tikz_color_injection_and_respect():
 
 def test_needflow_dot_adaptation():
     _, dark = _make_ctxs()
-    dot = 'digraph needs {\n  bgcolor="#FFFFFF";\n  REQ1 [fillcolor="#BFD8D2", fontcolor="#000000"];\n}'
+    dot = (
+        'digraph needs {\n'
+        '  bgcolor="#FFFFFF";\n'
+        '  REQ1 [fillcolor="#BFD8D2", fontcolor="#000000"];\n'
+        '  legend [label=<<TABLE border="0"><TR><TD align="left" bgcolor="#BFD8D2">Requirement</TD></TR></TABLE>>];\n'
+        '}'
+    )
     adapted = _adapt_dot_for_context(
         dot,
         dark,
@@ -177,7 +204,11 @@ def test_needflow_dot_adaptation():
     )
     assert 'bgcolor="transparent"' in adapted
     assert "#BFD8D2" not in adapted
+    assert f'node [color="{dark.border}", fontcolor="{dark.text}"];' in adapted
     assert f'fontcolor="{dark.text}"' in adapted
+    assert '<TD align="left" bgcolor="#' in adapted
+    assert '<FONT COLOR="' in adapted
+    assert '<TD align="left" bgcolor="transparent"' not in adapted
 
 
 def test_api_breakage_resilience_never_raises(caplog):

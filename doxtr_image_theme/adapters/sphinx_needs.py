@@ -30,6 +30,7 @@ from ._plantuml_style import (
     build_plantuml_style_snippet,
     has_explicit_plantuml_theme,
     inject_plantuml_theme,
+    mark_plantuml_node_native,
 )
 
 # Built-in default pastel need_types colors in sphinx-needs that need dark adaptation.
@@ -50,7 +51,10 @@ _DOT_GRAPH_OPEN_RE = re.compile(r"^([ \t]*(?:di)?graph\b[^{]*\{)", re.MULTILINE)
 _DOT_COLOR_ATTR_RE = re.compile(
     r'(?i)\b(fillcolor|bgcolor)\s*=\s*"?#([0-9a-f]{6})"?',
 )
-_HTML_TD_BG_RE = re.compile(r'(?i)(<TD\b[^>]*\bbgcolor\s*=\s*"?)#([0-9a-f]{6})("?)')
+_HTML_TD_BLOCK_RE = re.compile(r"(?is)<TD\b[^>]*>.*?</TD>")
+_HTML_TD_BG_LABEL_RE = re.compile(
+    r'(?is)(<TD\b[^>]*\bbgcolor\s*=\s*"?)#([0-9a-f]{6})("?[^>]*>)(.*?)(</TD>)'
+)
 _DOT_FONTCOLOR_RE = re.compile(r'(?i)\bfontcolor\s*=\s*"?#([0-9a-f]{6})"?')
 
 
@@ -86,18 +90,28 @@ def _adapt_dot_for_context(
 
     adapted = dot_source
     if transparent:
+        # Preserve legend <TD bgcolor="#HEX"> cells while setting graph canvas transparent.
+        td_blocks: list[str] = []
+
+        def _stash_td(m: re.Match[str]) -> str:
+            td_blocks.append(m.group(0))
+            return f"__DOXTR_TD_{len(td_blocks) - 1}__"
+
+        adapted = _HTML_TD_BLOCK_RE.sub(_stash_td, adapted)
         adapted = re.sub(
             r'(?im)\bbgcolor\s*=\s*"[^"]*"',
             'bgcolor="transparent"',
             adapted,
         )
+        for idx in range(len(td_blocks) - 1, -1, -1):
+            adapted = adapted.replace(f"__DOXTR_TD_{idx}__", td_blocks[idx])
 
     graph_attrs = [
         f'bgcolor="transparent"' if transparent else f'bgcolor="{ctx.reference_bg}"',
         f'color="{ctx.border}"',
         f'fontcolor="{ctx.text}"',
     ]
-    node_defaults = f'node [color="{ctx.border}"];'
+    node_defaults = f'node [color="{ctx.border}", fontcolor="{ctx.text}"];'
     edge_defaults = f'edge [color="{ctx.line}", fontcolor="{ctx.text_muted}"];'
     injection = "\n  " + " ".join(graph_attrs) + f"\n  {node_defaults}\n  {edge_defaults}\n"
 
@@ -106,31 +120,44 @@ def _adapt_dot_for_context(
         adapted = adapted[: match.end()] + injection + adapted[match.end() :]
 
     if is_dark or mode == "force":
-        def _repl_attr(m: re.Match[str]) -> str:
-            attr_name = m.group(1)
-            hex_code = m.group(2).upper()
-            if mode == "respect" and hex_code not in known_fills:
-                return m.group(0)
-            new_fill, _ = adapt_fill_and_text_for_mode(f"#{hex_code}", ctx)
-            return f'{attr_name}="{new_fill}"'
-
-        adapted = _DOT_COLOR_ATTR_RE.sub(_repl_attr, adapted)
+        adapted_tds: list[str] = []
 
         def _repl_td(m: re.Match[str]) -> str:
             hex_code = m.group(2).upper()
             if mode == "respect" and hex_code not in known_fills:
-                return m.group(0)
-            new_fill, _ = adapt_fill_and_text_for_mode(f"#{hex_code}", ctx)
-            return f"{m.group(1)}{new_fill}{m.group(3)}"
+                out_td = m.group(0)
+            else:
+                new_fill, new_text = adapt_fill_and_text_for_mode(f"#{hex_code}", ctx)
+                inner = m.group(4)
+                body_out = inner if "<font" in inner.lower() else f'<FONT COLOR="{new_text}">{inner}</FONT>'
+                out_td = f"{m.group(1)}{new_fill}{m.group(3)}{body_out}{m.group(5)}"
+            adapted_tds.append(out_td)
+            return f"__DOXTR_ADAPTED_TD_{len(adapted_tds) - 1}__"
 
-        adapted = _HTML_TD_BG_RE.sub(_repl_td, adapted)
+        adapted = _HTML_TD_BG_LABEL_RE.sub(_repl_td, adapted)
 
-        # Ensure black/dark hardcoded fontcolors on dark fills contrast properly.
+        # Ensure black/dark hardcoded fontcolors on dark nodes/edges contrast properly
+        # before per-fill contrast overrides are emitted.
         if is_dark:
             adapted = _DOT_FONTCOLOR_RE.sub(
                 lambda m: f'fontcolor="{ctx.text}"',
                 adapted,
             )
+
+        def _repl_attr(m: re.Match[str]) -> str:
+            attr_name = m.group(1)
+            hex_code = m.group(2).upper()
+            if mode == "respect" and hex_code not in known_fills:
+                return m.group(0)
+            new_fill, new_text = adapt_fill_and_text_for_mode(f"#{hex_code}", ctx)
+            if attr_name.lower() == "fillcolor":
+                return f'{attr_name}="{new_fill}" fontcolor="{new_text}"'
+            return f'{attr_name}="{new_fill}"'
+
+        adapted = _DOT_COLOR_ATTR_RE.sub(_repl_attr, adapted)
+
+        for idx in range(len(adapted_tds) - 1, -1, -1):
+            adapted = adapted.replace(f"__DOXTR_ADAPTED_TD_{idx}__", adapted_tds[idx])
 
     return adapted
 
@@ -582,6 +609,8 @@ class SphinxNeedsAdapter(BaseAdapter):
                             transparent=transparent,
                             mode="force" if "<style>" not in uml_src.lower() else mode,
                         )
+                        if not in_dark and isinstance(pnode.parent, nodes.figure):
+                            self._sync_single_figure_caption_uri(app, pnode)
                     elif uml_src and "<style>" not in uml_src.lower():
                         pnode["uml"] = inject_plantuml_theme(
                             uml_src,
@@ -589,6 +618,9 @@ class SphinxNeedsAdapter(BaseAdapter):
                             transparent=transparent,
                             mode=mode,
                         )
+                        if not in_light and not in_dark and isinstance(pnode.parent, nodes.figure):
+                            self._sync_single_figure_caption_uri(app, pnode)
+                    mark_plantuml_node_native(app, pnode)
 
         # 5. Mark generated `nodes.image` URIs (e.g. Needpie / Needbar SVGs or PNGs)
         #    so PDF and HTML/EPUB pipelines skip heuristic inversion.
@@ -685,3 +717,28 @@ class SphinxNeedsAdapter(BaseAdapter):
                     for item in d_body:
                         item.parent = None
                         new_dark.append(item)
+
+    def _sync_single_figure_caption_uri(self, app: Any, pnode: nodes.Element) -> None:
+        """Keep single-mode captioned PlantUML figure links synced after UML hashing."""
+        fig = pnode.parent
+        if not isinstance(fig, nodes.figure):
+            return
+        try:
+            from sphinxcontrib.plantuml import generate_name
+        except ImportError:
+            return
+        fmt_cfg = str(getattr(getattr(app, "config", None), "plantuml_output_format", "png") or "png").upper()
+        ext = "svg" if "SVG" in fmt_cfg else "png"
+        try:
+            gen_rel, _ = generate_name(app, pnode, ext)
+        except Exception:
+            return
+        if not gen_rel:
+            return
+        new_name = str(gen_rel).rsplit("/", 1)[-1]
+        for cap in fig.findall(nodes.caption):
+            for ref in cap.findall(nodes.reference):
+                uri = str(ref.get("refuri") or "")
+                if "plantuml-" in uri:
+                    prefix = uri.rsplit("/", 1)[0] + "/" if "/" in uri else ""
+                    ref["refuri"] = f"{prefix}{new_name}"
